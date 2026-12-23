@@ -1,0 +1,108 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function userRole() {
+      return exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        ? get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role
+        : 'employee';
+    }
+
+    function isAdmin() {
+      return isSignedIn() && (
+        request.auth.token.email == 'hr@enkonix.in' ||
+        userRole() in ['admin', 'super_admin']
+      );
+    }
+
+    function isHR() {
+      return isSignedIn() && (isAdmin() || userRole() == 'hr');
+    }
+
+    function isManager() {
+      return isSignedIn() && (
+        isHR() || userRole() in ['manager', 'project_manager', 'team_lead']
+      );
+    }
+
+    match /users/{userId} {
+      allow read: if isSignedIn();
+      allow write: if isAdmin() || request.auth.uid == userId;
+    }
+
+    match /employees/{empId} {
+      allow read: if isSignedIn();
+      allow write: if isHR();
+    }
+
+    match /salary/{docId} {
+      allow read: if isHR() || (isSignedIn() && docId.matches('^' + request.auth.uid + '.*'));
+      allow write: if isHR();
+    }
+
+    match /salaryDetails/{docId} {
+      allow read: if isHR() || (isSignedIn() && resource.data.employeeId == request.auth.uid);
+      allow write: if isHR();
+    }
+
+    match /attendanceSummary/{docId} {
+      allow read: if isSignedIn();
+      allow write: if isHR() || (isSignedIn() && docId.matches('^' + request.auth.uid + '.*'));
+    }
+
+    match /shiftAssignments/{empId}/{sub=**} {
+      allow read: if isSignedIn();
+      allow write: if isHR();
+    }
+
+    match /geoAssignments/{empId}/{sub=**} {
+      allow read: if isSignedIn();
+      allow write: if isHR();
+    }
+
+    match /officeNetwork/{docId} {
+      allow read: if isSignedIn();
+      allow write: if isAdmin();
+    }
+
+    match /faq/{docId} {
+      allow read: if isSignedIn();
+      allow write: if isHR();
+    }
+
+    match /orgChart/{nodeId} {
+      allow read: if isSignedIn();
+      allow write: if isHR();
+    }
+
+    match /polls/{pollId} {
+      allow read: if isSignedIn();
+      allow update: if isSignedIn() &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['optionCounts', 'totalVotes']);
+      allow create, delete: if isHR();
+
+      match /votes/{voteUid} {
+        allow read, create: if isSignedIn() && request.auth.uid == voteUid;
+      }
+    }
+
+    match /leaveRequests/{docId} {
+      allow read: if isSignedIn();
+      allow create: if isSignedIn();
+      allow update, delete: if isManager() || (isSignedIn() && resource.data.userId == request.auth.uid);
+    }
+
+    match /complaints/{docId} {
+      allow read: if isSignedIn();
+      allow create: if isSignedIn();
+      allow update, delete: if isManager() || (isSignedIn() && resource.data.userId == request.auth.uid);
+    }
+
+    match /{document=**} {
+      allow read, write: if isSignedIn();
+    }
+  }
+}
